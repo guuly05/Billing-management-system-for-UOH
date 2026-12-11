@@ -1,0 +1,202 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  FINANCE_ADMIN
+  REGISTRAR
+  STUDENT
+}
+
+enum TermStatus {
+  PLANNED
+  OPEN
+  CLOSED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  VOID
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+  MOBILE_MONEY
+  CARD
+  OTHER
+}
+
+enum PaymentStatus {
+  POSTED
+  REVERSED
+}
+
+model User {
+  id                  String      @id @default(cuid())
+  email               String      @unique @db.VarChar(254)
+  passwordHash        String      @db.VarChar(255)
+  role                Role
+  isActive            Boolean     @default(true)
+  mustChangePassword  Boolean     @default(false)
+  createdAt           DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime    @updatedAt @db.Timestamptz(3)
+  student             Student?
+  sessions            Session[]
+  createdInvoices     Invoice[]   @relation("InvoiceCreatedBy")
+  recordedPayments    Payment[]   @relation("PaymentRecordedBy")
+  reversedPayments    Payment[]   @relation("PaymentReversedBy")
+  auditEvents         AuditEvent[]
+
+  @@index([role, isActive])
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  tokenHash  String   @unique @db.Char(64)
+  userId     String
+  expiresAt  DateTime @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
+}
+
+model Student {
+  id             String    @id @default(cuid())
+  studentNumber  String    @unique @db.VarChar(40)
+  firstName      String    @db.VarChar(100)
+  lastName       String    @db.VarChar(100)
+  email          String?   @db.VarChar(254)
+  phone          String?   @db.VarChar(40)
+  programme      String?   @db.VarChar(120)
+  cohort         String?   @db.VarChar(40)
+  isActive       Boolean   @default(true)
+  userId         String?   @unique
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(3)
+  user           User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  invoices       Invoice[]
+  payments       Payment[]
+
+  @@index([lastName, firstName])
+  @@index([programme, cohort])
+}
+
+model AcademicTerm {
+  id         String     @id @default(cuid())
+  code       String     @unique @db.VarChar(40)
+  name       String     @db.VarChar(120)
+  startsOn   DateTime   @db.Date
+  endsOn     DateTime   @db.Date
+  status     TermStatus @default(PLANNED)
+  createdAt  DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime   @updatedAt @db.Timestamptz(3)
+  invoices   Invoice[]
+
+  @@index([status, startsOn])
+}
+
+model Invoice {
+  id               String        @id @default(cuid())
+  invoiceNumber    String        @unique @db.VarChar(50)
+  studentId        String
+  termId           String
+  currency         String        @default("USD") @db.Char(3)
+  totalCents       Int
+  issuedAt         DateTime?     @db.Timestamptz(3)
+  dueAt            DateTime      @db.Date
+  status           InvoiceStatus @default(DRAFT)
+  voidedAt         DateTime?     @db.Timestamptz(3)
+  voidReason       String?       @db.VarChar(500)
+  createdById      String
+  createdAt        DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime      @updatedAt @db.Timestamptz(3)
+  student          Student       @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  term             AcademicTerm  @relation(fields: [termId], references: [id], onDelete: Restrict)
+  createdBy        User          @relation("InvoiceCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  lines            InvoiceLine[]
+  allocations      PaymentAllocation[]
+
+  @@index([studentId, status, dueAt])
+  @@index([termId, status])
+  @@index([createdAt])
+}
+
+model InvoiceLine {
+  id             String   @id @default(cuid())
+  invoiceId      String
+  description    String   @db.VarChar(240)
+  quantity       Int      @default(1)
+  unitAmountCents Int
+  lineTotalCents Int
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  invoice        Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([invoiceId])
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  receiptNumber     String        @unique @db.VarChar(50)
+  idempotencyKey    String        @unique @db.VarChar(120)
+  requestHash       String        @db.Char(64)
+  studentId         String
+  amountCents       Int
+  currency          String        @default("USD") @db.Char(3)
+  method            PaymentMethod
+  reference         String?       @db.VarChar(120)
+  receivedAt        DateTime      @db.Timestamptz(3)
+  status            PaymentStatus @default(POSTED)
+  note              String?       @db.VarChar(500)
+  recordedById      String
+  reversedAt        DateTime?     @db.Timestamptz(3)
+  reversedById      String?
+  reversalReason    String?       @db.VarChar(500)
+  createdAt         DateTime      @default(now()) @db.Timestamptz(3)
+  student           Student       @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  recordedBy        User          @relation("PaymentRecordedBy", fields: [recordedById], references: [id], onDelete: Restrict)
+  reversedBy        User?         @relation("PaymentReversedBy", fields: [reversedById], references: [id], onDelete: Restrict)
+  allocations       PaymentAllocation[]
+
+  @@index([studentId, receivedAt])
+  @@index([status, receivedAt])
+  @@index([reference])
+}
+
+model PaymentAllocation {
+  id             String   @id @default(cuid())
+  paymentId      String
+  invoiceId      String
+  amountCents    Int
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  payment        Payment  @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  invoice        Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@unique([paymentId, invoiceId])
+  @@index([invoiceId])
+}
+
+model AuditEvent {
+  id          String   @id @default(cuid())
+  actorId     String?
+  action      String   @db.VarChar(80)
+  entityType  String   @db.VarChar(80)
+  entityId    String   @db.VarChar(80)
+  requestId   String?  @db.VarChar(80)
+  details     Json     @default("{}")
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  actor       User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId, createdAt])
+  @@index([actorId, createdAt])
+}
